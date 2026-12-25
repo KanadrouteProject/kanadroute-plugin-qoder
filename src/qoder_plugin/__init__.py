@@ -1,4 +1,4 @@
-"""Qoder CN plugin package."""
+"""QoderCN plugin package."""
 
 from .plugin import QoderPlugin
 

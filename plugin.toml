@@ -1,11 +1,11 @@
 [plugin]
-id = "qoder"
-name = "Qoder CN"
-version = "1.0.0"
+id = "qodercn"
+name = "QoderCN"
+version = "1.1.0"
 sdk_version = ">=1.0,<2.0"
 author = "Kanadroute"
 homepage = "https://github.com/KanadrouteProject/kanadroute-plugin-qoder"
-description = "Qoder 中国版（qoder.com.cn）网关插件，支持 COSY AES/RSA 签名与请求体混淆、严格单次刷新防令牌族吊销、PAT 令牌兑换、多桶积分查询及每日 10:00 自动签到。"
+description = "QoderCN（qoder.cn）网关插件，对齐 qodercn CLI 的设备登录、模型目录、最大上下文与思考强度，支持 COSY 签名、严格单次刷新、PAT 兑换、积分计费说明及每日签到一次。"
 entry_point = "qoder_plugin.plugin:QoderPlugin"
 python_package_dir = "src"
 capabilities = ["chat", "streaming", "tools", "reasoning", "vision", "oauth", "pat", "import_export", "quota", "checkin", "scheduled_jobs"]

@@ -1,4 +1,4 @@
-"""Qoder CN ProviderPlugin implementation."""
+"""QoderCN ProviderPlugin implementation aligned with the local qodercn CLI."""
 
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ from kanadroute_sdk import (
     FieldHint,
     HttpClientProfile,
     ImportedAccountBundle,
+    JournalCorruptError,
     ModelDescriptor,
     PluginManifest,
     PluginUISchema,
@@ -61,6 +62,7 @@ from .cosy import (
     LOGIN,
     MODEL_LIST_ALGO_URL,
     MODEL_LIST_URL,
+    OAUTH_CLIENT_ID,
     OAUTH_REFRESH_HEADERS,
     PAT_HEADERS,
     QUOTA_URL,
@@ -87,6 +89,86 @@ except Exception:
     _SH_TZ = timezone(timedelta(hours=8))
 
 _GENERIC_PKG_TITLES = {"专属资源包", "dedicated resource package", "dedicated package", "package"}
+_THINKING_ORDER = ["none", "low", "medium", "high", "xhigh", "extra_high", "max"]
+
+
+def _parse_token_count(value: Any) -> int:
+    if isinstance(value, bool) or value is None:
+        return 0
+    if isinstance(value, (int, float)):
+        return int(value) if value > 0 else 0
+    text = str(value).strip().upper().replace(",", "")
+    if not text:
+        return 0
+    mult = 1
+    if text.endswith("K"):
+        mult, text = 1000, text[:-1]
+    elif text.endswith("M"):
+        mult, text = 1_000_000, text[:-1]
+    try:
+        return int(float(text) * mult)
+    except ValueError:
+        return 0
+
+
+def _max_context_of(model: dict[str, Any]) -> int:
+    counts: list[int] = []
+    cfg = model.get("context_config") or model.get("contextConfig")
+    if isinstance(cfg, dict):
+        windows = cfg.get("windows") if isinstance(cfg.get("windows"), list) else list(cfg.values())
+        for item in windows:
+            if isinstance(item, dict):
+                counts.append(_parse_token_count(item.get("token_count") or item.get("tokenCount")))
+            else:
+                counts.append(_parse_token_count(item))
+    for key in ("available_context_windows", "availableContextWindows", "max_input_tokens", "maxInputTokens"):
+        raw = model.get(key)
+        if isinstance(raw, list):
+            counts.extend(_parse_token_count(x.get("token_count") if isinstance(x, dict) else x) for x in raw)
+        else:
+            counts.append(_parse_token_count(raw))
+    counts = [c for c in counts if c > 0]
+    return max(counts) if counts else 200000
+
+
+def _thinking_levels_of(model: dict[str, Any]) -> list[str]:
+    levels: list[str] = []
+    tc = model.get("thinking_config") or model.get("thinkingConfig") or {}
+    efforts = None
+    if isinstance(tc, dict):
+        enabled = tc.get("enabled")
+        if isinstance(enabled, dict):
+            efforts = enabled.get("efforts")
+        efforts = efforts or tc.get("efforts")
+    efforts = efforts or model.get("efforts") or model.get("reasoning_efforts")
+    if isinstance(efforts, dict):
+        levels = [str(k).lower() for k in efforts.keys()]
+    elif isinstance(efforts, list):
+        for item in efforts:
+            if isinstance(item, dict):
+                levels.append(str(item.get("effort") or item.get("level") or item.get("id") or "").lower())
+            else:
+                levels.append(str(item).lower())
+    if model.get("supports_disabled") or model.get("supportsDisabled"):
+        if "none" not in levels:
+            levels.append("none")
+    ordered = [lvl for lvl in _THINKING_ORDER if lvl in levels]
+    extra = [lvl for lvl in levels if lvl and lvl not in ordered]
+    return ordered + extra
+
+
+def _map_effort(requested: str | None, levels: list[str]) -> str | None:
+    if not levels:
+        return requested
+    req = str(requested or "").strip().lower()
+    if not req:
+        return levels[-1] if levels[-1] != "none" else (levels[-2] if len(levels) > 1 else levels[-1])
+    if req in levels:
+        return req
+    if req in ("max", "xhigh", "extra_high"):
+        usable = [lvl for lvl in levels if lvl != "none"]
+        return usable[-1] if usable else levels[-1]
+    return levels[-1]
 
 
 def _parse_expiry_ms(data: dict[str, Any], unit: str = "seconds") -> int:
@@ -218,7 +300,7 @@ def _get_campaign_window_start_ms() -> int:
 
 
 class QoderPlugin(ProviderPlugin):
-    """Qoder CN gateway plugin preserving full COSY protocol and single-attempt refresh safety."""
+    """QoderCN gateway plugin preserving full COSY protocol and single-attempt refresh safety."""
 
     def __init__(self, manifest: PluginManifest) -> None:
         super().__init__(manifest)
@@ -263,7 +345,7 @@ class QoderPlugin(ProviderPlugin):
                 AuthFlowSpec(
                     id="device_oauth",
                     label="CLI OAuth 设备登录",
-                    description="生成 Qoder CN 浏览器授权链接并自动轮询",
+                    description="按 qodercn CLI 生成 QoderCN 浏览器授权链接并自动轮询",
                     kind="device_poll",
                     regions=["cn"],
                 ),
@@ -318,9 +400,9 @@ class QoderPlugin(ProviderPlugin):
             builtin_pages=[
                 BuiltinPageSpec(
                     id="accounts",
-                    label="Qoder 账号",
-                    title="Qoder 账号与多桶额度工作台",
-                    description="管理 Qoder CN OAuth / PAT 账号、多桶额度探测、每日签到与严格单次刷新防吊销保护",
+                    label="QoderCN 账号",
+                    title="QoderCN 账号与多桶额度工作台",
+                    description="管理 QoderCN OAuth / PAT 账号、多桶额度探测、每日签到一次与严格单次刷新防吊销保护",
                     icon="zap",
                     kind="accounts",
                     show_in_sidebar=True,
@@ -337,7 +419,7 @@ class QoderPlugin(ProviderPlugin):
                     ],
                     inline_actions=["quota", "checkin", "refresh"],
                     toolbar_actions=["checkin", "quota"],
-                    banner="Qoder 启用严格单次刷新锁（single_attempt=True）与 HTTP/1.1 通信，避免令牌族被并发刷新吊销。",
+                    banner="QoderCN 启用严格单次刷新锁（single_attempt=True）与 HTTP/1.1 通信，避免令牌族被并发刷新吊销。每日签到每个窗口只尝试一次。",
                 )
             ],
         )
@@ -432,18 +514,34 @@ class QoderPlugin(ProviderPlugin):
             seen.add(key)
             self._catalog[key] = m
             pf = float(m.get("price_factor", 1.0) or 1.0)
+            efforts = _thinking_levels_of(m)
+            max_ctx = _max_context_of(m)
+            desc = str(m.get("description") or m.get("desc") or m.get("summary") or "")
+            if not desc:
+                bits = []
+                if pf:
+                    bits.append(f"积分倍率 ×{pf:g}")
+                if max_ctx:
+                    bits.append(f"最大上下文 {max_ctx}")
+                if efforts:
+                    bits.append("思考强度 " + "/".join(efforts))
+                desc = "，".join(bits)
             out.append(
                 ModelDescriptor(
                     id=public_id_for_key(key),
                     display_name=public_name_for_key(key, str(m.get("display_name") or key)),
                     region=region,
-                    context_window=int(m["max_input_tokens"]) if m.get("max_input_tokens") else None,
+                    context_window=max_ctx or None,
                     max_output_tokens=int(m["max_output_tokens"]) if m.get("max_output_tokens") else None,
                     supports_tools=True,
-                    supports_reasoning=bool(m.get("is_reasoning")),
+                    supports_reasoning=bool(m.get("is_reasoning") or efforts),
                     supports_vision=bool(m.get("is_vl")),
+                    reasoning_efforts=efforts,
+                    default_reasoning_effort=str(m.get("default_effort") or (efforts[-1] if efforts else "") or "") or None,
                     price_factor=pf,
+                    credit_multiplier=pf,
                     is_free_model=is_zero_cost_model(key, pf),
+                    description=desc,
                     aliases=[key],
                     raw=m,
                 )
@@ -480,10 +578,11 @@ class QoderPlugin(ProviderPlugin):
 
         tools = req.tools or []
         effort = req.reasoning_effort or (req.reasoning.get("effort") if isinstance(req.reasoning, dict) else None)
+        effort = _map_effort(str(effort) if effort else None, _thinking_levels_of(model_data))
         max_out = int(model_data.get("max_output_tokens") or 16384)
         req_max = req.max_tokens or req.max_completion_tokens
         chosen_max = min(int(req_max), max_out) if req_max else max_out
-        max_ctx = int(model_data.get("max_input_tokens") or 200000)
+        max_ctx = _max_context_of(model_data)
 
         params: dict[str, Any] = {"max_tokens": chosen_max, "context_length": max_ctx}
         if req.temperature is not None:
@@ -788,7 +887,7 @@ class QoderPlugin(ProviderPlugin):
                 info = info["data"]
             uid = str(td.get("user_id") or td.get("userId") or info.get("user_id") or info.get("userId") or info.get("id") or "")
             if not uid:
-                raise ValueError("Failed to resolve Qoder user_id")
+                raise ValueError("Failed to resolve QoderCN user_id")
             bundle = ImportedAccountBundle(
                 external_uid=uid,
                 region="cn",
@@ -821,7 +920,10 @@ class QoderPlugin(ProviderPlugin):
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
         nonce = str(uuid.uuid4())
         machine_id = str(uuid.uuid4())
-        auth_url = f"{LOGIN}?challenge={challenge}&challenge_method=S256&machine_id={machine_id}&nonce={nonce}"
+        auth_url = (
+            f"{LOGIN}?challenge={challenge}&challenge_method=S256"
+            f"&machine_id={machine_id}&nonce={nonce}&client_id={OAUTH_CLIENT_ID}&sourceType=QwenCode"
+        )
         self._oauth_sessions[sid] = {"verifier": verifier, "nonce": nonce, "machine_id": machine_id}
         return AuthFlowSession(
             session_id=sid,
@@ -831,7 +933,7 @@ class QoderPlugin(ProviderPlugin):
             target_account_id=target_account.id if target_account else None,
             status="pending",
             auth_url=auth_url,
-            message="请在浏览器打开授权链接并选择 Qoder 账号",
+            message="请在浏览器打开授权链接并选择 QoderCN 账号",
             created_at=now,
             expires_at=now + 600,
         )
@@ -873,7 +975,7 @@ class QoderPlugin(ProviderPlugin):
         self._oauth_sessions.pop(session.session_id, None)
         return AuthFlowPollResult(
             status="completed",
-            message="Qoder OAuth 授权成功",
+            message="QoderCN OAuth 授权成功",
             account_bundle=ImportedAccountBundle(
                 external_uid=uid,
                 region="cn",
@@ -989,7 +1091,26 @@ class QoderPlugin(ProviderPlugin):
         return ActionResult(ok=False, message=f"Unknown action: {action_id}")
 
     async def _checkin_account(self, account: AccountContext) -> ActionResult:
+        """One chance per 10:00 window: WAL is written before the claim and never retried."""
         assert self.ctx is not None
+        now_ms = int(datetime.now(_SH_TZ).timestamp() * 1000)
+        win_ms = _get_campaign_window_start_ms()
+        biz_date = datetime.fromtimestamp(win_ms / 1000, tz=_SH_TZ).strftime("%Y-%m-%d")
+        try:
+            existing = await self.ctx.wal_journal.get(account.id, biz_date)
+        except JournalCorruptError as exc:
+            return ActionResult(ok=False, status="corrupt", message=f"WAL 日志损坏，拒绝重复签到: {exc}")
+        if existing:
+            st = str(existing.get("state") or "")
+            if st in ("claim_attempting", "claim_sent", "ambiguous", "failed", "success", "already"):
+                return ActionResult(
+                    ok=st in ("success", "already"),
+                    status=st,
+                    message=f"本窗口签到已执行过（{st}），不再重试",
+                    data=existing,
+                    state_patch={"last_checkin": st, "last_checkin_at": now_ms},
+                )
+
         headers = {
             "Authorization": f"Bearer {account.secrets.get('access_token', '')}",
             "Cosy-ClientType": "10",
@@ -998,7 +1119,6 @@ class QoderPlugin(ProviderPlugin):
             "User-Agent": "Qoder",
             "Accept": "application/json",
         }
-        now_ms = int(datetime.now(_SH_TZ).timestamp() * 1000)
         resp = await self.ctx.http_client.get(CAMPAIGNS_URL, headers=headers)
         if resp.status_code != 200:
             return ActionResult(ok=False, message=f"获取签到活动失败: HTTP {resp.status_code}", state_patch={"last_checkin": "failed", "last_checkin_at": now_ms})
@@ -1014,14 +1134,25 @@ class QoderPlugin(ProviderPlugin):
             and c["benefit"].get("kind") == "CREDITS"
         ]
         if not targets:
+            await self.ctx.wal_journal.put(account.id, biz_date, "already", {"campaigns": 0})
             return ActionResult(ok=True, status="already", message="今日已签到或暂无可领取活动", state_patch={"last_checkin": "already", "last_checkin_at": now_ms})
+
+        attempt_id = uuid.uuid4().hex
+        await self.ctx.wal_journal.put(account.id, biz_date, "claim_attempting", {"started_at": time.time()}, attempt_id=attempt_id)
         total_credits = 0
-        for camp in targets:
-            cid = camp.get("campaignId") or camp.get("id")
-            cr = await self.ctx.http_client.post(CAMPAIGN_CLAIM_URL_TEMPLATE.format(campaign_id=cid), headers=headers, json={})
-            if cr.status_code != 200:
-                return ActionResult(ok=False, message=f"领取失败: HTTP {cr.status_code}", state_patch={"last_checkin": "failed", "last_checkin_at": now_ms})
-            total_credits += int(camp.get("benefit", {}).get("amount", 0) or 0)
+        try:
+            for camp in targets:
+                cid = camp.get("campaignId") or camp.get("id")
+                cr = await self.ctx.http_client.post(CAMPAIGN_CLAIM_URL_TEMPLATE.format(campaign_id=cid), headers=headers, json={})
+                if cr.status_code != 200:
+                    await self.ctx.wal_journal.put(account.id, biz_date, "failed", {"http": cr.status_code}, attempt_id=attempt_id)
+                    return ActionResult(ok=False, message=f"领取失败: HTTP {cr.status_code}", state_patch={"last_checkin": "failed", "last_checkin_at": now_ms})
+                total_credits += int(camp.get("benefit", {}).get("amount", 0) or 0)
+        except Exception as exc:
+            await self.ctx.wal_journal.put(account.id, biz_date, "ambiguous", {"error": str(exc)}, attempt_id=attempt_id)
+            return ActionResult(ok=False, status="ambiguous", message=f"签到结果不确定（已锁定防重发）: {exc}", state_patch={"last_checkin": "ambiguous", "last_checkin_at": now_ms})
+
+        await self.ctx.wal_journal.put(account.id, biz_date, "success", {"credits": total_credits}, attempt_id=attempt_id)
         snap = await self.fetch_quota(account)
         patch: dict[str, Any] = {"last_checkin": "success", "last_checkin_at": now_ms, "last_checkin_credits": total_credits}
         if snap:
@@ -1037,7 +1168,7 @@ class QoderPlugin(ProviderPlugin):
         sections.append(
             DetailSection(
                 id="meta",
-                title="Qoder 账号属性",
+                title="QoderCN 账号属性",
                 kind="kv_grid",
                 data={
                     "账号类型": "官方 PAT" if account.kind == "pat" else "CLI OAuth",
@@ -1059,7 +1190,7 @@ class QoderPlugin(ProviderPlugin):
         return [
             ScheduledJobSpec(
                 id="daily_checkin",
-                label="Qoder 每日 10:00 窗口签到",
+                label="QoderCN 每日 10:00 窗口签到",
                 trigger="cron",
                 cron=f"{mm} {hh} * * *",
                 timezone="Asia/Shanghai",

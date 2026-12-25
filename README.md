@@ -1,37 +1,19 @@
-# Kanadroute 示例插件：Qoder CN
+# Kanadroute 示例插件：QoderCN
 
-Qoder 中国版（qoder.com.cn）网关插件。支持 COSY AES/RSA 签名与请求体混淆、严格单次刷新防令牌族吊销、PAT 令牌兑换、多桶积分查询及每日 10:00 自动签到。
-
-独立仓库：[KanadrouteProject/kanadroute-plugin-qoder](https://github.com/KanadrouteProject/kanadroute-plugin-qoder)
-
-本仓库同时作为 [Kanadroute 主仓库](https://github.com/KanadrouteProject/Kanadroute) 的 Git submodule，挂载路径为 `plugins/qoder`。
+QoderCN（qoder.cn）网关插件。对齐本机 `qodercn` CLI 的设备登录与模型目录，支持 COSY 签名、严格单次刷新、PAT 兑换、积分计费说明及每日签到一次。
 
 ## 能力概览
 
 - 区域：`cn`
-- 认证：OAuth 与 PAT
-- 账号导入/导出、额度探测、每日签到
-- 插件图标：根目录 `icon.png`（来自 Qoder 官网图标）
-- 侧边栏工作区：`Qoder 账号`
-
-## 安装到 Kanadroute
-
-在已安装 Kanadroute 的环境中执行：
-
-```powershell
-uv run kanadroute plugin validate .
-uv run kanadroute plugin pack . -o dist/qoder-1.0.0.zip
-```
-
-以 `Root` 登录控制台 →「插件中心」→「上传插件包 (.zip)」。热加载成功后，左侧 **插件工作区** 会显示本插件菜单，并默认使用 `icon.png`。
-
-主仓库已通过 Git submodule 挂载本仓库到 `plugins/qoder`。克隆主仓库后执行 `git submodule update --init --recursive`，即可作为内置插件加载。
+- 认证：CLI 设备登录与 PAT
+- 模型目录读取 CLI 同源字段：`max_input_tokens`、`context_config`、`thinking_config`/`efforts`、`price_factor`
+- 支持改上下文的模型默认拉到最大窗口；请求 `max` 思考强度时映射到该模型支持的最高档
+- 插件图标：根目录 `icon.png`
+- 侧边栏工作区：`QoderCN 账号`
 
 ## 使用说明
 
-1. 打开「插件工作区 → Qoder 账号」或「上游账号池」。
-2. 通过 OAuth 或 PAT 添加账号。
+1. 打开「插件工作区 → QoderCN 账号」或「上游账号池」。
+2. 通过 CLI OAuth 或 PAT 添加账号。
 3. 可在账号行执行「查询多桶额度」「每日签到」「刷新令牌」。
-4. 插件默认启用严格单次刷新，避免上游吊销整族令牌。
-
-主项目与开发文档见 [KanadrouteProject/Kanadroute](https://github.com/KanadrouteProject/Kanadroute)。
+4. 每日签到每个窗口只尝试一次，失败或结果不明时不会自动重试领取。

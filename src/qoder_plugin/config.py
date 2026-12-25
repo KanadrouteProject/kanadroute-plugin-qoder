@@ -1,4 +1,4 @@
-"""Qoder CN config model."""
+"""QoderCN config model."""
 
 from __future__ import annotations
 

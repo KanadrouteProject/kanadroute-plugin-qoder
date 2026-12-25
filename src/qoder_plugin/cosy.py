@@ -16,7 +16,8 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 GATEWAY = "https://gateway.qoder.com.cn"
 OPENAPI = "https://openapi.qoder.com.cn"
-AUTH_BASE_CLI = "https://qoder.com.cn"
+AUTH_BASE_CLI = "https://qoder.cn"
+OAUTH_CLIENT_ID = "ecaf4a7a-5e5b-4659-9a95-7a1570012a41"
 LOGIN = f"{AUTH_BASE_CLI}/device/selectAccounts"
 CHAT_SIG_PATH = "/api/v2/service/pro/sse/agent_chat_generation"
 CHAT_URL = f"{GATEWAY}/algo{CHAT_SIG_PATH}?FetchKeys=llm_model_result&AgentId=agent_common&Encode=1"
