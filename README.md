@@ -17,3 +17,7 @@ QoderCN（qoder.cn）网关插件。对齐本机 `qodercn` CLI 的设备登录�
 2. 通过 CLI OAuth 或 PAT 添加账号。
 3. 可在账号行执行「查询多桶额度」「每日签到」「刷新令牌」。
 4. 每日签到每个窗口只尝试一次，失败或结果不明时不会自动重试领取。
+
+## 开源协议
+
+本插件采用 **MIT License** 开源，详见 [LICENSE](LICENSE)。
