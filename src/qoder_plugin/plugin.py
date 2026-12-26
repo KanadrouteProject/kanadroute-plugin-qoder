@@ -25,6 +25,7 @@ from kanadroute_sdk import (
     BuiltinPageSpec,
     BuiltinStatSpec,
     CanonicalChatRequest,
+    CredentialImportFormat,
     DetailSection,
     ExportedCredentialFile,
     FieldHint,
@@ -47,6 +48,7 @@ from kanadroute_sdk import (
     UpstreamError,
     UpstreamErrorKind,
     UsageData,
+    extract_import_json_documents,
 )
 from pydantic import BaseModel
 
@@ -362,11 +364,18 @@ class QoderPlugin(ProviderPlugin):
                 ),
             ],
             import_formats=[
-                AuthFlowSpec(
+                CredentialImportFormat(
                     id="qoder_json",
-                    label="导入 qoder2oapi-accounts.json",
-                    kind="file_upload",
+                    label="导入 QoderCN 凭据 JSON",
+                    description="支持上传单个或多个导出的 QoderCN 账号 JSON，或直接粘贴包含 accounts 数组 / 单个账号对象的 JSON。支持 OAuth 与 PAT 凭据及单号覆盖重登。",
+                    input_mode="file_or_paste",
+                    content_format="json",
                     accept=".json",
+                    multiple=True,
+                    supports_reauth=True,
+                    regions=["cn"],
+                    placeholder='{"version": 1, "accounts": [{"user_id": "...", "access_token": "...", "refresh_token": "..."}]}',
+                    example='{\n  "version": 1,\n  "accounts": [\n    {\n      "user_id": "uid-example",\n      "name": "我的 QoderCN",\n      "kind": "oauth",\n      "access_token": "your-access-token",\n      "refresh_token": "your-refresh-token",\n      "machine_id": "optional-machine-id",\n      "expires_at": 0\n    }\n  ]\n}',
                 )
             ],
             supports_export=True,
@@ -995,30 +1004,52 @@ class QoderPlugin(ProviderPlugin):
     async def cancel_auth_flow(self, session: AuthFlowSession) -> None:
         self._oauth_sessions.pop(session.session_id, None)
 
-    async def import_account(self, format_id: str, payload: dict[str, Any]) -> list[ImportedAccountBundle]:  # noqa: ARG002
-        items = payload.get("accounts")
-        if not isinstance(items, list):
-            raise ValueError("Expected JSON with 'accounts' list")
+    async def import_account(self, format_id: str, payload: dict[str, Any]) -> list[ImportedAccountBundle]:
+        if format_id != "qoder_json":
+            raise NotImplementedError(f"不支持的 QoderCN 导入格式：{format_id}")
+        raw_docs = extract_import_json_documents(payload)
+        items: list[dict[str, Any]] = []
+        for doc in raw_docs:
+            if isinstance(doc, list):
+                items.extend(x for x in doc if isinstance(x, dict))
+            elif isinstance(doc, dict) and isinstance(doc.get("accounts"), list):
+                items.extend(x for x in doc["accounts"] if isinstance(x, dict))
+            elif isinstance(doc, dict):
+                items.append(doc)
+        if not items:
+            raise ValueError("未在导入内容中找到有效的 QoderCN 账号对象")
+
         bundles: list[ImportedAccountBundle] = []
         for acc in items:
-            if not isinstance(acc, dict):
-                continue
-            uid = str(acc.get("user_id") or "")
+            at = str(acc.get("access_token") or acc.get("accessToken") or "").strip()
+            rt = str(acc.get("refresh_token") or acc.get("refreshToken") or "").strip()
+            pat = str(acc.get("pat") or acc.get("personal_token") or "").strip()
+            if not (at or rt or pat):
+                raise ValueError("QoderCN 凭据缺少 access_token、refresh_token 或 pat")
+            uid = str(acc.get("user_id") or acc.get("userId") or "").strip()
+            raw_kind = str(acc.get("kind") or "").strip().lower()
+            kind = raw_kind if raw_kind else ("pat" if pat else "oauth")
+            machine_id = str(acc.get("machine_id") or acc.get("machineId") or str(uuid.uuid4()))
+            raw_exp = acc.get("expires_at") if acc.get("expires_at") is not None else acc.get("expiresAt")
+            try:
+                expires_at = int(raw_exp or 0)
+            except (TypeError, ValueError):
+                expires_at = 0
             bundles.append(
                 ImportedAccountBundle(
                     external_uid=uid or None,
                     region="cn",
-                    alias=str(acc.get("name") or acc.get("email") or uid[:8]),
-                    kind=str(acc.get("kind") or "oauth"),
+                    alias=str(acc.get("name") or acc.get("alias") or acc.get("email") or uid[:8] or "QoderCN"),
+                    kind=kind,
                     email=str(acc.get("email") or "") or None,
                     enabled=bool(acc.get("enabled", True)),
                     secrets={
-                        "access_token": str(acc.get("access_token") or ""),
-                        "refresh_token": str(acc.get("refresh_token") or ""),
-                        "pat": str(acc.get("pat") or ""),
+                        "access_token": at,
+                        "refresh_token": rt,
+                        "pat": pat,
                         "user_id": uid,
-                        "machine_id": str(acc.get("machine_id") or str(uuid.uuid4())),
-                        "expires_at": int(acc.get("expires_at") or 0),
+                        "machine_id": machine_id,
+                        "expires_at": expires_at,
                     },
                     state={"checkin": acc.get("checkin")} if acc.get("checkin") else {},
                 )

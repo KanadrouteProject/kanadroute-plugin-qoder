@@ -1,8 +1,8 @@
 [plugin]
 id = "qodercn"
 name = "QoderCN"
-version = "1.1.0"
-sdk_version = ">=1.0,<2.0"
+version = "1.2.0"
+sdk_version = ">=1.2,<2.0"
 author = "Kanadroute"
 homepage = "https://github.com/KanadrouteProject/kanadroute-plugin-qoder"
 description = "QoderCN（qoder.cn）网关插件，对齐 qodercn CLI 的设备登录、模型目录、最大上下文与思考强度，支持 COSY 签名、严格单次刷新、PAT 兑换、积分计费说明及每日签到一次。"
@@ -13,6 +13,6 @@ dependencies = []
 regions = ["cn"]
 failover_default = true
 pool_strategy_default = "round_robin"
-min_kernel_version = "1.1.0"
+min_kernel_version = "1.2.0"
 replaces_ids = ["qoder"]
 icon = "icon.png"
