@@ -13,4 +13,6 @@ dependencies = []
 regions = ["cn"]
 failover_default = true
 pool_strategy_default = "round_robin"
+min_kernel_version = "1.1.0"
+replaces_ids = ["qoder"]
 icon = "icon.png"
